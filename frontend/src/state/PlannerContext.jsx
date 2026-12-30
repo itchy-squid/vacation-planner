@@ -5,9 +5,10 @@ import { formatTripWhen, relativeTime } from "../lib/format";
 import { dayTime } from "../lib/planTime";
 import { regionKey } from "../lib/regions";
 import { roleLabel } from "../lib/roles";
+import { defaultTrip, sortTrips } from "../lib/tripList";
 
 // Remembers which trip was last active so a page refresh reopens it
-// instead of always falling back to the hardcoded "Taiwan" default (see
+// instead of always falling back to the first in the list (see
 // loadTripView's callers below). Deliberately a plain localStorage read/
 // write rather than a Trip field — this is a per-browser UI preference,
 // not trip data anyone else on the trip should see. Wrapped in try/catch
@@ -381,18 +382,20 @@ function apiMessage(err) {
 // initial load and by OPEN_TRIP (switching which trip is active — see
 // TripsHome's "Also planning" rows) so both produce an identical LOADED
 // payload.
-// The payload for "the database has no trips at all" — the same shape
-// loadTripView returns below, with nothing in it. Deliberately a LOADED
+// The payload for "no trip to open" (none at all, or every one archived) —
+// the same shape loadTripView returns below, with nothing in it but the
+// archived list. Deliberately a LOADED
 // payload rather than a fourth status: an empty database is a perfectly
 // successful load that happens to contain no trip, not a failure, and
 // routing it through the normal ready path is what lets TripsHome render
 // its own empty state (pages/TripsHome.jsx) with the "+" still in reach,
 // instead of the provider swapping the entire router out for a
 // full-screen message the user can't act on.
-function emptyTripView() {
+function emptyTripView(trips) {
   return {
     trip: null,
     otherTrips: [],
+    archivedTrips: sortTrips(trips).archived.map(archivedTripRow),
     contributors: [],
     contributorOverflowCount: 0,
     pins: {},
@@ -408,6 +411,25 @@ function emptyTripView() {
   };
 }
 
+// An archived trip's row on Trips Home. Everything on it comes from the
+// trip list, so a long archive adds nothing to loading.
+function archivedTripRow(t) {
+  return {
+    id: t.id,
+    name: t.name,
+    dateLine: formatTripWhen(t),
+    ownership: ownershipLine(accessFromTrip(t)),
+    coverPhotoUrl: t.cover_photo_url ?? null,
+  };
+}
+
+// What to show when no trip was asked for by name: on opening the app, or
+// once the trip that was open has been left, archived or deleted.
+async function loadDefaultView(trips, lastTripId = null) {
+  const trip = defaultTrip(trips, lastTripId);
+  return trip ? loadTripView(trip.id, trips) : emptyTripView(trips);
+}
+
 async function loadTripView(tripId, trips) {
   const trip = trips.find((t) => t.id === tripId);
   if (!trip) throw new Error("Trip not found.");
@@ -415,7 +437,7 @@ async function loadTripView(tripId, trips) {
   // OPEN_TRIP's "Also planning" switch) runs through here, so this is the
   // one place that needs to record it for next time.
   rememberLastTripId(trip.id);
-  const otherTripRows = trips.filter((t) => t.id !== trip.id);
+  const { current: otherTripRows, archived: archivedTripRows } = sortTrips(trips, trip.id);
 
   const [contributorsRaw, pinsRaw, plansRaw, travelItemsRaw, travelersRaw, splitsRaw, regionsRaw, dayPlacesRaw] = await Promise.all([
     api.listContributors(trip.id),
@@ -515,6 +537,8 @@ async function loadTripView(tripId, trips) {
     travelerCount: trip.traveler_count ?? travelers.length,
     // The viewer's own traveler; null when they're planning but not going.
     myTravelerId: trip.my_traveler_id ?? null,
+    // Whether the viewer has archived it for themselves.
+    archived: trip.archived_at != null,
     metrics: { pins: pinsList.length, regions: regionCount, toDecide: toDecideCount },
     // The viewer's role and scopes on this trip, plus who owns it. Used to
     // hide controls the server would refuse anyway — see useCan below.
@@ -528,6 +552,7 @@ async function loadTripView(tripId, trips) {
   return {
     trip: tripView,
     otherTrips,
+    archivedTrips: archivedTripRows.map(archivedTripRow),
     contributors,
     contributorOverflowCount: Math.max(0, contributors.length - 4),
     pins,
@@ -548,6 +573,7 @@ const initialState = {
   error: null,
   trip: null,
   otherTrips: [],
+  archivedTrips: [], // the viewer's archived trips, latest first (see archivedTripRow)
   contributors: [],
   contributorOverflowCount: 0,
   pins: {},
@@ -699,7 +725,7 @@ export function PlannerProvider({ children }) {
           // Returning here also skips the URL/last-trip resolution below,
           // which has nothing to resolve against.
           if (cancelled) return;
-          dispatch({ type: "LOADED", payload: emptyTripView() });
+          dispatch({ type: "LOADED", payload: emptyTripView(trips) });
           return;
         }
         // Every trip-scoped route is /trips/:tripId/... (see App.jsx) — a
@@ -723,13 +749,12 @@ export function PlannerProvider({ children }) {
         // No trip in the URL: fall back to whichever trip was last active
         // (see rememberLastTripId/readLastTripId above) so a plain
         // refresh — or reopening the tab later — comes back to the same
-        // trip instead of always resetting to "Taiwan". If that id no
-        // longer matches a real trip (deleted, or nothing cached yet),
-        // fall through to the original defaults.
-        const lastTripId = !linkedTrip ? readLastTripId() : null;
-        const lastTrip = lastTripId ? trips.find((t) => String(t.id) === lastTripId) : null;
-        const initialTrip = linkedTrip ?? lastTrip ?? trips.find((t) => t.name === "Taiwan") ?? trips[0];
-        const payload = await loadTripView(initialTrip.id, trips);
+        // trip. If that one is gone or archived, it's the first of the
+        // rest (lib/tripList.js defaultTrip). A link to an archived trip
+        // still opens it.
+        const payload = linkedTrip
+          ? await loadTripView(linkedTrip.id, trips)
+          : await loadDefaultView(trips, readLastTripId());
         if (cancelled) return;
         dispatch({ type: "LOADED", payload });
       } catch (err) {
@@ -788,7 +813,7 @@ export function PlannerProvider({ children }) {
           const trips = await api.listTrips();
           if (!trips.some((t) => t.id === state.trip.id)) {
             // No longer on this trip (removed by the owner).
-            const payload = trips.length ? await loadTripView(trips[0].id, trips) : emptyTripView();
+            const payload = await loadDefaultView(trips);
             dispatch({ type: "LOADED", payload });
             return { ok: true, removed: true };
           }
@@ -816,11 +841,42 @@ export function PlannerProvider({ children }) {
           try {
             await api.leaveTrip(state.trip.id);
             const trips = await api.listTrips();
-            const payload = trips.length ? await loadTripView(trips[0].id, trips) : emptyTripView();
+            const payload = await loadDefaultView(trips);
             dispatch({ type: "LOADED", payload });
             return { ok: true };
           } catch (err) {
             console.error("leave failed", err);
+            return { ok: false, error: apiMessage(err) };
+          }
+        }
+
+        // Both take the open trip off the current list (archiving it for
+        // the viewer only, deleting it for everyone), so another trip
+        // opens in its place.
+        case "ARCHIVE_TRIP":
+        case "DELETE_TRIP": {
+          if (!state.trip) return { ok: false };
+          const remove = action.type === "ARCHIVE_TRIP" ? api.archiveTrip : api.deleteTrip;
+          try {
+            await remove(state.trip.id);
+            dispatch({ type: "LOADED", payload: await loadDefaultView(await api.listTrips()) });
+            return { ok: true };
+          } catch (err) {
+            console.error(`${action.type} failed`, err);
+            return { ok: false, error: apiMessage(err) };
+          }
+        }
+
+        // Brings back any archived trip, open or not. Whatever is open
+        // stays open; with nothing open, the restored trip is.
+        case "RESTORE_TRIP": {
+          try {
+            await api.restoreTrip(action.tripId);
+            const trips = await api.listTrips();
+            dispatch({ type: "LOADED", payload: await loadTripView(state.trip?.id ?? action.tripId, trips) });
+            return { ok: true };
+          } catch (err) {
+            console.error("restore trip failed", err);
             return { ok: false, error: apiMessage(err) };
           }
         }

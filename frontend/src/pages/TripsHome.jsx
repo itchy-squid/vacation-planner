@@ -8,6 +8,7 @@ import { usePlannerState, usePlannerDispatch, roleLabel } from "../state/Planner
 import RoleTag from "../components/core/RoleTag";
 import HomeTabBar from "../components/core/HomeTabBar";
 import WaitingInvites from "../components/sharing/WaitingInvites";
+import ArchivedTrips from "../components/trip/ArchivedTrips";
 
 // Screen 1 — "pick a trip." Handoff README
 // screen 1. "Add trip" opens the new-trip form (see pages/NewTrip.jsx);
@@ -19,7 +20,9 @@ import WaitingInvites from "../components/sharing/WaitingInvites";
 //
 // It's the first of three tabs outside any trip (components/core/
 // HomeTabBar.jsx: Trips | People | You). Invites sent straight to you sit
-// above your trips (components/sharing/WaitingInvites.jsx); signing out
+// above your trips (components/sharing/WaitingInvites.jsx), and trips
+// you've archived are folded away below them (components/trip/
+// ArchivedTrips.jsx); signing out
 // and deleting your account moved to the You tab (pages/You.jsx).
 export default function TripsHome() {
   const navigate = useNavigate();
@@ -27,14 +30,19 @@ export default function TripsHome() {
   const dispatch = usePlannerDispatch();
   // "Taiwan added to your trips" — set by pages/JoinTrip.jsx when it
   // lands here after a join — or "Japan created · 2 invites sent" from
-  // pages/NewTrip.jsx. Read once, then cleared from history so a refresh
-  // or back-navigation doesn't show it again. Joining from an invite card
-  // on this screen sets it directly.
-  const [toast, setToast] = useState(() => initialToast(location.state));
+  // pages/NewTrip.jsx, or "Taiwan archived" from its settings. Read once,
+  // then cleared from history so a refresh or back-navigation doesn't show
+  // it again. This screen can already be up when it arrives: archiving or
+  // deleting your only trip lands here before its page navigates. Joining
+  // from an invite card on this screen sets it directly.
+  const [toast, setToast] = useState(null);
   const dismissToast = useCallback(() => setToast(null), []);
   const showJoined = useCallback((name) => setToast(`${name} added to your trips`), []);
+  const showRestored = useCallback((name) => setToast(`${name} restored`), []);
   useEffect(() => {
-    if (location.state?.joinedTripName || location.state?.toast) {
+    const message = toastFrom(location.state);
+    if (message) {
+      setToast(message);
       navigate(location.pathname, { replace: true, state: null });
     }
   }, [location.state, location.pathname, navigate]);
@@ -48,14 +56,21 @@ export default function TripsHome() {
   const CONTRIBUTORS = allContributors.slice(0, 4);
   const CONTRIBUTOR_OVERFLOW_COUNT = contributorOverflowCount;
 
-  // Nothing in the database yet — a fresh install, or a new user who
-  // hasn't started a trip (see PlannerContext's emptyTripView). Its own
+  // No trip to show — a new user who hasn't started one, or someone who
+  // has archived them all (see PlannerContext's emptyTripView). Its own
   // screen rather than a blank version of the one below: with no trip
   // there is no primary card, no "also planning" list and no contributors
   // to stack, so all that's left is the one thing to do next.
   if (TRIP === null) {
     return (
-      <NoTripsYet onCreate={() => navigate("/new-trip")} onJoined={showJoined} toast={toast} onDismissToast={dismissToast} />
+      <NoTripsYet
+        onCreate={() => navigate("/new-trip")}
+        onJoined={showJoined}
+        onOpen={openTrip}
+        onRestored={showRestored}
+        toast={toast}
+        onDismissToast={dismissToast}
+      />
     );
   }
 
@@ -132,7 +147,9 @@ export default function TripsHome() {
                 <span style={{ font: "400 12px var(--font-sans)", color: "var(--text-secondary)" }}>
                   {TRIP.role === "owner" ? "Your trip" : `${TRIP.owner?.name ?? "Someone"}'s trip`}
                 </span>
-                {TRIP.role === "owner" ? (
+                {TRIP.archived ? (
+                  <RoleTag>Archived</RoleTag>
+                ) : TRIP.role === "owner" ? (
                   <RoleTag role="owner" />
                 ) : (
                   <RoleTag role={TRIP.role}>You&rsquo;re a {roleLabel(TRIP.role).toLowerCase()}</RoleTag>
@@ -203,6 +220,7 @@ export default function TripsHome() {
           })}
         </div>
 
+        <ArchivedTrips onOpen={openTrip} onRestored={showRestored} />
       </div>
       <HomeTabBar />
       {toast ? <HomeToast message={toast} onDismiss={dismissToast} /> : null}
@@ -210,7 +228,7 @@ export default function TripsHome() {
   );
 }
 
-function initialToast(state) {
+function toastFrom(state) {
   if (state?.joinedTripName) return `${state.joinedTripName} added to your trips`;
   return state?.toast ?? null;
 }
@@ -259,7 +277,8 @@ function HomeToast({ message, onDismiss }) {
 // alongside, and the "New trip" button on the card below is the one
 // obvious thing to do. The "+" returns to the header as soon as there is
 // a first trip.
-function NoTripsYet({ onCreate, onJoined, toast, onDismissToast }) {
+function NoTripsYet({ onCreate, onJoined, onOpen, onRestored, toast, onDismissToast }) {
+  const { archivedTrips } = usePlannerState();
   return (
     <div className="screen" style={{ position: "relative" }}>
       <div className="screen-scroll" style={{ paddingBottom: 24 }}>
@@ -280,7 +299,7 @@ function NoTripsYet({ onCreate, onJoined, toast, onDismissToast }) {
             }}
           >
             <div className="serif-place" style={{ fontSize: 23, lineHeight: 1.2, color: "var(--text-primary)" }}>
-              No trips yet
+              {archivedTrips.length ? "No current trips" : "No trips yet"}
             </div>
             <div
               style={{
@@ -300,6 +319,8 @@ function NoTripsYet({ onCreate, onJoined, toast, onDismissToast }) {
             </div>
           </div>
         </div>
+
+        <ArchivedTrips onOpen={onOpen} onRestored={onRestored} />
       </div>
       <HomeTabBar />
       {toast ? <HomeToast message={toast} onDismiss={onDismissToast} /> : null}

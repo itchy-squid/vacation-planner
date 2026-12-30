@@ -204,6 +204,9 @@ class TripOut(BaseModel):
     # The caller's own traveler, or None when they're planning but not
     # going. What "just me" and "what I'm paying" are measured from.
     my_traveler_id: int | None = None
+    # When the caller archived the trip for themselves, or None. See
+    # models.Contributor.archived_at.
+    archived_at: datetime | None = None
     owner: TripOwnerOut | None
     member_count: int
     # The photo on the trip's card: one of its ideas' photos, picked by

@@ -124,7 +124,8 @@ export default function PrivacyPolicy() {
             <h2>Keeping and deleting your information</h2>
             <p>
               We keep a trip’s content for as long as the trip exists. You can delete places and proposals you’ve
-              added, leave a trip, and a trip’s owner can remove people from it.
+              added, leave a trip, and a trip’s owner can remove people from it or delete the whole trip, along with its
+              photos. Archiving a trip only tidies your own list; nothing is deleted.
             </p>
             <p>
               <strong>You can delete your account yourself at any time.</strong> Sign in, and at the bottom of your

@@ -11,7 +11,8 @@ means leaving every trip at once:
   comments, private drafts and cost-split shares go.
 - A trip you own that has other people on it: ownership passes to the
   next member in line (see _successor), then you leave it the same way.
-- A trip you own alone: deleted outright, with its mirrored photos.
+- A trip you own alone: deleted outright (app/trip_deletion.py), with its
+  mirrored photos.
 - Invites sent to you that you haven't answered are declined, and your
   address is wiped from the ones you have.
 
@@ -23,7 +24,7 @@ recognise you: signing in again starts over with no trips.
 from __future__ import annotations
 
 from fastapi import APIRouter, BackgroundTasks, Depends
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from .. import photo_storage
@@ -31,24 +32,9 @@ from ..auth import Principal, get_current_principal
 from ..custom_events import publish_forgotten
 from ..db import get_db
 from ..events import bus
-from ..models import (
-    AvailabilityOverride,
-    AvailabilityRule,
-    Comment,
-    Contest,
-    Contributor,
-    Pin,
-    PinHeart,
-    Plan,
-    PlanItem,
-    Split,
-    SplitBranch,
-    TravelItem,
-    Trip,
-    TripInvite,
-    Vote,
-)
+from ..models import Contributor, Trip, TripInvite
 from ..schemas import AccountDeletionPreviewOut, DeletionTripOut
+from ..trip_deletion import delete_trip
 from .sharing import _remove_member, withdraw_direct_invite
 
 router = APIRouter(prefix="/api", tags=["account"])
@@ -80,40 +66,6 @@ def _memberships(db: Session, email: str) -> list[tuple[Contributor, Trip, Contr
         .order_by(Trip.created_at, Trip.id)
     ).all()
     return [(member, trip, _successor(db, member) if member.is_owner else None) for member, trip in rows]
-
-
-def _delete_trip(db: Session, trip_id: int) -> None:
-    """Delete a trip and everything in it. Spelled out table by table
-    rather than left to ON DELETE CASCADE, so it doesn't depend on the
-    database enforcing foreign keys (the tests' SQLite doesn't), and so the
-    two circular references (a contest's winning plan, a plan's contest)
-    are broken before either side goes."""
-    pin_ids = select(Pin.id).where(Pin.trip_id == trip_id)
-    plan_ids = select(Plan.id).where(Plan.trip_id == trip_id)
-    contest_ids = select(Contest.id).where(Contest.trip_id == trip_id)
-
-    statements = [
-        delete(Vote).where(Vote.contest_id.in_(contest_ids)),
-        delete(Comment).where(or_(Comment.pin_id.in_(pin_ids), Comment.plan_id.in_(plan_ids), Comment.trip_id == trip_id)),
-        delete(PlanItem).where(PlanItem.plan_id.in_(plan_ids)),
-        delete(PinHeart).where(PinHeart.pin_id.in_(pin_ids)),
-        delete(AvailabilityOverride).where(AvailabilityOverride.pin_id.in_(pin_ids)),
-        delete(AvailabilityRule).where(AvailabilityRule.pin_id.in_(pin_ids)),
-        update(Contest).where(Contest.trip_id == trip_id).values(winning_plan_id=None),
-        update(Plan).where(Plan.trip_id == trip_id).values(contest_id=None),
-        delete(Plan).where(Plan.trip_id == trip_id),
-        delete(Contest).where(Contest.trip_id == trip_id),
-        delete(SplitBranch).where(SplitBranch.split_id.in_(select(Split.id).where(Split.trip_id == trip_id))),
-        delete(Split).where(Split.trip_id == trip_id),
-        delete(Pin).where(Pin.trip_id == trip_id),
-        delete(TravelItem).where(TravelItem.trip_id == trip_id),
-        update(Contributor).where(Contributor.trip_id == trip_id).values(joined_via_invite_id=None),
-        delete(TripInvite).where(TripInvite.trip_id == trip_id),
-        delete(Contributor).where(Contributor.trip_id == trip_id),
-        delete(Trip).where(Trip.id == trip_id),
-    ]
-    for statement in statements:
-        db.execute(statement, execution_options=_NO_SYNC)
 
 
 @router.get("/me/deletion-preview", response_model=AccountDeletionPreviewOut)
@@ -167,7 +119,7 @@ def delete_account(
     for member, trip, successor in _memberships(db, principal.email):
         trip_id = trip.id
         if member.is_owner and successor is None:
-            _delete_trip(db, trip_id)
+            delete_trip(db, trip_id)
             deleted_trip_ids.append(trip_id)
             continue
         if member.is_owner:

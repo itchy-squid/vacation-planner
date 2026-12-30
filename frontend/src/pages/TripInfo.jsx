@@ -6,10 +6,12 @@ import PeopleList, { Avatar } from "../components/sharing/PeopleList";
 import { usePlannerDispatch, usePlannerState } from "../state/PlannerContext";
 import { ROLES, roleLabel } from "../lib/roles";
 import TravelerRoster from "../components/travelers/TravelerRoster";
+import ArchiveTrip from "../components/trip/ArchiveTrip";
 
 // What the gear opens for anyone who isn't the trip's owner (see
 // pages/TripSettings.jsx): who owns the trip, what you can do on it, who
-// else is on it, and a way to take it off your list.
+// else is on it, and two ways to take it off your list: archive it, or
+// leave it.
 export default function TripInfo() {
   const navigate = useNavigate();
   const dispatch = usePlannerDispatch();
@@ -111,6 +113,10 @@ export default function TripInfo() {
           <span className="mono-caption" style={{ marginTop: 6 }}>People on the app · {contributors.length}</span>
           <div style={{ marginTop: -6 }}>
             <PeopleList contributors={contributors} currentUserId={currentUserId} />
+          </div>
+
+          <div style={{ marginTop: 10 }}>
+            <ArchiveTrip />
           </div>
 
           <Button
