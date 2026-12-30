@@ -340,6 +340,12 @@ export const api = {
   getTrip: (tripId) => request(`/api/trips/${tripId}`),
   createTrip: (payload) => request("/api/trips", { method: "POST", body: payload }),
   updateTrip: (tripId, fields) => request(`/api/trips/${tripId}`, { method: "PATCH", body: fields }),
+  // Deletes the trip for everyone on it; owner only.
+  deleteTrip: (tripId) => request(`/api/trips/${tripId}`, { method: "DELETE" }),
+  // Archiving is each person's own: it only moves the trip on their Trips
+  // screen. Idempotent both ways.
+  archiveTrip: (tripId) => request(`/api/trips/${tripId}/archive`, { method: "PUT" }),
+  restoreTrip: (tripId) => request(`/api/trips/${tripId}/archive`, { method: "DELETE" }),
   listContributors: (tripId) => request(`/api/trips/${tripId}/contributors`),
 
   // Sharing — see backend/app/routers/sharing.py. Roles are owner |

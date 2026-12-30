@@ -1,16 +1,20 @@
 import random
 import secrets
+from datetime import datetime, timezone
 from typing import TypeVar
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .. import photo_storage
 from ..auth import Principal, get_current_principal
 from ..db import get_db
+from ..events import bus
 from ..models import Contributor, Pin, Traveler, Trip, TripInvite
 from ..permissions import TRIP_MANAGE, TRIP_READ, Access, Role, require, scopes_for
 from ..schemas import PersonOut, TripCreate, TripInviteeIn, TripOut, TripOwnerOut, TripUpdate
+from ..trip_deletion import delete_trip as delete_trip_rows
 from ..tripdays import day_count, has_calendar, move_calendar, start_moved_by
 from .people import people_for
 from .travelers import add_traveler
@@ -83,6 +87,7 @@ def trip_out(db: Session, trip: Trip, member: Contributor) -> TripOut:
         my_traveler_id=db.scalar(
             select(Traveler.id).where(Traveler.trip_id == trip.id, Traveler.contributor_id == member.id)
         ),
+        archived_at=member.archived_at,
         owner=owner_out(owner_of(db, trip.id)),
         member_count=member_count(db, trip.id),
         cover_photo_url=cover_photo_url(db, trip.id),
@@ -94,7 +99,8 @@ def list_trips(
     principal: Principal = Depends(get_current_principal),
     db: Session = Depends(get_db),
 ):
-    """Only the trips the caller is on — as owner, contributor or reader.
+    """Only the trips the caller is on — as owner, contributor or reader,
+    including the ones they've archived (`archived_at` tells them apart).
     Oldest membership first, so a newly joined trip lands at the end of the
     list rather than reshuffling it."""
     rows = db.execute(
@@ -283,3 +289,39 @@ def update_trip(
     db.commit()
     db.refresh(trip)
     return trip_out(db, trip, access.member)
+
+
+@router.delete("/{trip_id}", status_code=204)
+def delete_trip(
+    trip_id: int,
+    background: BackgroundTasks,
+    _: Access = Depends(require(TRIP_MANAGE)),
+    db: Session = Depends(get_db),
+):
+    """Delete the trip for everyone on it, for good — owner only. Anyone
+    who just wants it off their own list archives it instead (below)."""
+    delete_trip_rows(db, trip_id)
+    db.commit()
+    bus.publish(trip_id, "trip.deleted", {"trip_id": trip_id})
+    background.add_task(photo_storage.delete_trip_photos, trip_id)
+    return None
+
+
+@router.put("/{trip_id}/archive", response_model=TripOut)
+def archive_trip(trip_id: int, access: Access = Depends(require(TRIP_READ)), db: Session = Depends(get_db)):
+    """Move the trip to the caller's own Archived list. Anyone on the trip
+    can, whatever their role, since nobody else sees a difference.
+    Idempotent: archiving it again keeps the first date."""
+    if access.member.archived_at is None:
+        access.member.archived_at = datetime.now(timezone.utc)
+        db.commit()
+    return trip_out(db, db.get(Trip, trip_id), access.member)
+
+
+@router.delete("/{trip_id}/archive", response_model=TripOut)
+def restore_trip(trip_id: int, access: Access = Depends(require(TRIP_READ)), db: Session = Depends(get_db)):
+    """Put an archived trip back among the caller's trips. Idempotent."""
+    if access.member.archived_at is not None:
+        access.member.archived_at = None
+        db.commit()
+    return trip_out(db, db.get(Trip, trip_id), access.member)

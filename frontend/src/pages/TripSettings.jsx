@@ -13,6 +13,8 @@ import TripInfo from "./TripInfo";
 import TravelerRoster from "../components/travelers/TravelerRoster";
 import TripWhenFields from "../components/trip/TripWhenFields";
 import MoveDatesSheet from "../components/trip/MoveDatesSheet";
+import ArchiveTrip from "../components/trip/ArchiveTrip";
+import DeleteTripSheet from "../components/trip/DeleteTripSheet";
 import Toast from "../components/core/Toast";
 import { dayContents, lengthOf, movePreview, shortDate, startMovedBy, whenFields, whenOf } from "../lib/tripWhen";
 import { dayRangeLabel } from "../lib/dayPlaces";
@@ -29,8 +31,8 @@ import { dayRangeLabel } from "../lib/dayPlaces";
 // (pages/TripInfo.jsx) instead: same route, since the gear doesn't know
 // or care which one you get.
 //
-// People and invite links apply immediately — they're not part of the
-// form's Save, which only covers the trip's own fields above them.
+// People, invite links, archiving and deleting apply immediately — they're
+// not part of the form's Save, which only covers the trip's own fields above them.
 //
 // When the trip is (components/trip/TripWhenFields.jsx, lib/tripWhen.js):
 // its dates, or a length for planning before they're known. Moving the
@@ -70,6 +72,7 @@ function OwnerSettings() {
   const [askingMove, setAskingMove] = useState(false);
   // "Dates saved" with an Undo, after the plan moved (or didn't).
   const [toast, setToast] = useState(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const canSubmit = name.trim().length > 0 && !submitting && (when.mode === "rough" || !when.endDate || !when.startDate || when.endDate >= when.startDate);
   const newStart = when.mode === "dates" ? when.startDate || null : null;
@@ -215,8 +218,16 @@ function OwnerSettings() {
               </div>
             </>
           ) : null}
+
+          <div style={{ marginTop: 18, display: "flex", flexDirection: "column", gap: 14 }}>
+            <ArchiveTrip />
+            <Button variant="secondary" onClick={() => setConfirmingDelete(true)} style={{ color: "var(--warn)" }}>
+              Delete trip
+            </Button>
+          </div>
         </div>
       </div>
+      {confirmingDelete ? <DeleteTripSheet onClose={() => setConfirmingDelete(false)} /> : null}
       {inviting ? <InviteSheet trip={trip} onClose={() => setInviting(false)} onLinksChanged={loadInvites} /> : null}
       {askingMove ? (
         <MoveDatesSheet

@@ -116,6 +116,11 @@ class Contributor(Base):
         ForeignKey("trip_invites.id", ondelete="SET NULL", use_alter=True), nullable=True
     )
 
+    # When this person archived the trip, or None. Theirs alone: it moves
+    # the trip to the Archived list on their own Trips screen and changes
+    # nothing for anyone else, or about what they can do on it.
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     trip: Mapped[Trip] = relationship(back_populates="contributors")
 
     def __init__(self, *, is_owner: bool | None = None, **kwargs):

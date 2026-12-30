@@ -249,7 +249,7 @@ def mirror_photo_to_blob(url: str, *, trip_id: int, pin_id: int, settings: Setti
 def delete_trip_photos(trip_id: int, settings: Settings | None = None) -> None:
     """Best-effort: delete every photo mirrored for `trip_id` (all blobs
     under its trip-<id>/ prefix, see _blob_name). Run after a trip is
-    deleted (routers/account.py). Never raises — a failure is logged and
+    deleted (app/trip_deletion.py). Never raises — a failure is logged and
     leaves the blobs behind, unreachable, since nothing links to them any
     more and the signed URLs handed out earlier expire within hours."""
     settings = settings or get_settings()

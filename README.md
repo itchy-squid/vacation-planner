@@ -127,6 +127,13 @@ Engineering additions, not design-reviewed screens:
   from the Board/Map/Schedule header (`components/core/SettingsButton.jsx`).
   A trip has dates, or a length and rough month for planning before they're
   known — see "Planning by day of the trip" below.
+- **Archiving and deleting a trip** (`backend/app/routers/trips.py`,
+  `app/trip_deletion.py`) — both at the foot of the gear's page.
+  Archiving is each person's own (`Contributor.archived_at`): it moves the
+  trip to Archived on their Trips screen, changes nothing for anyone else,
+  and can be restored. Deleting is owner only, removes the trip and its
+  photos for everyone, and can't be undone. A new table that belongs to a
+  trip needs a line in `app/trip_deletion.py`.
 - **Where we'll be** (`frontend/src/pages/DayPlaces.jsx`,
   `/trips/:tripId/places`; `backend/app/routers/day_places.py`) — the place
   the group stays in each day, plus day trips (there and back the same
